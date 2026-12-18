@@ -7,10 +7,9 @@
  *   react / react/jsx-runtime
  * （浏览器端 require 解析自 __ModuleLoader__ 冻结模块表，与 node_modules 布局无关。）
  *
- * 注册三个官方槽位（前两个为 ui-model-selection 声明的增量面）：
- *   - conversation.input.model.options（list）：模型菜单根页追加"余额 + 峰谷"信息行；
- *   - conversation.composer.dock（list）：常驻计费 pill（官方 StatsPills 同排），
- *     点击可立即强制刷新余额；
+ * 注册两个官方槽位：
+ *   - conversation.input.right（list）：DeepSeek 官方模型选择器左侧的行内余额
+ *     （与 Trae companion 的余额读数同槽位、同形制，点击可立即强制刷新）；
  *   - conversation.chat.assistant-actions（list，ui-chat 声明）：轮末元信息
  *     （耗时 · 费用估算 + 提供方/模型落款 + 绝对时间）。
  * 另有全局 DOM 增强层：对话时间毫秒化 + 时钟/操作常驻、
@@ -42,20 +41,11 @@ const MIN_FETCH_GAP_MS = 20_000
 // 样式（跟随 --dsw-alias-* 主题 token，不写裸色值）
 // ---------------------------------------------------------------------------
 const CSS_TEXT = `
-.btrs-row{display:flex;flex-direction:column;gap:4px;padding:6px 12px 8px;margin-top:4px;border-top:1px solid var(--dsw-alias-border-l1);font-size:12px;color:var(--dsw-alias-label-secondary)}
-.btrs-line{display:flex;align-items:center;gap:6px;min-width:0}
-.btrs-label{flex:none}
-.btrs-value{flex:none;color:var(--dsw-alias-label-primary);font-weight:500;font-variant-numeric:tabular-nums}
-.btrs-muted{flex:none}
-.btrs-status{display:block;padding:2px 0}
-/* composer.dock 计费 pill：对齐官方 StatsPills 的读数形态（字号/行高/色阶同源） */
-.btrs-dock-anchor{display:inline-flex;min-width:0;font-size:calc(var(--dsh-content-font-size-secondary, 13px) - 1px);line-height:calc(20px + var(--dsh-content-font-delta-secondary, 0px))}
-.btrs-dock-pill{display:inline-flex;align-items:center;gap:6px;box-sizing:border-box;max-width:100%;padding:1px 8px;border:none;border-radius:var(--dsw-radius-sm, 4px);color:var(--dsw-alias-label-tertiary, #888);font:inherit;font-variant-numeric:tabular-nums;line-height:inherit;white-space:nowrap}
-.btrs-dock-value{min-width:0;overflow:hidden;text-overflow:ellipsis}
-/* 峰谷单字徽标：当 icon 用（dock pill 与菜单信息行共用） */
-.btrs-phase{display:inline-flex;align-items:center;justify-content:center;box-sizing:border-box;width:16px;height:16px;flex:none;border-radius:4px;font-size:11px;font-weight:500;line-height:1}
-.btrs-phase-peak{color:var(--dsw-alias-state-warn-primary);background:color-mix(in srgb, var(--dsw-alias-state-warn-primary) 14%, transparent);box-shadow:inset 0 0 0 1px color-mix(in srgb, var(--dsw-alias-state-warn-primary) 38%, transparent)}
-.btrs-phase-valley{color:var(--dsw-alias-state-success-primary);background:color-mix(in srgb, var(--dsw-alias-state-success-primary) 14%, transparent);box-shadow:inset 0 0 0 1px color-mix(in srgb, var(--dsw-alias-state-success-primary) 38%, transparent)}
+/* 模型选择器旁的 DeepSeek 余额：与 Trae companion 的 composer 余额读数同形制 */
+.btrs-inline-balance{display:inline-flex;align-items:center;gap:4px;box-sizing:border-box;max-width:100%;min-width:0;padding:1px 8px;border:none;border-radius:var(--dsw-radius-sm);background:transparent;color:var(--dsw-alias-label-tertiary);font-family:inherit;font-size:calc(var(--dsh-content-font-size-secondary,13px) - 1px);line-height:calc(20px + var(--dsh-content-font-delta-secondary,0px));font-variant-numeric:tabular-nums;white-space:nowrap}
+.btrs-inline-balance-icon{display:inline-flex;align-items:center;justify-content:center;width:16px;height:16px;flex:none;font-size:16px;font-weight:500;line-height:16px;color:currentColor}
+.btrs-inline-balance-text{min-width:0;overflow:hidden;text-overflow:ellipsis}
+.btrs-inline-balance[data-stale="true"]{color:var(--dsw-alias-state-warn-label)}
 /* 轮末元信息（耗时 · 费用 + 落款），作为官方操作行的额外条目排在官方控件之后 */
 .btrs-turn-meta{display:flex;align-items:flex-start;gap:10px;flex:1 1 auto;min-width:0;margin-left:8px;white-space:nowrap;color:var(--dsw-alias-label-tertiary);font-size:calc(var(--dsh-content-font-size-secondary,13px) - 1px);line-height:calc(24px + var(--dsh-content-font-delta,0px))}
 .btrs-turn-meta-line{display:inline-flex;align-items:center;gap:6px;flex:none;line-height:calc(28px + var(--dsh-content-font-delta,0px))}
@@ -80,11 +70,11 @@ const CSS_TEXT = `
 [data-chat-flow-kind="turn-tail"]:not(:has(~ [data-chat-flow-kind])):not(:has(~ [data-chat-running])):not(:has(~ [data-pending-steering])):not(:has(~ [data-submission-echo])){border-bottom:none;padding-bottom:0;margin-bottom:0}
 /* 轮次过程标题（已完成 / Completed）下方不再画线 */
 button[data-turn-process]{border-bottom:none!important}
-/* pill 可点击强制刷新：焦点环与加载环 */
-.btrs-dock-pill[data-clickable]{cursor:pointer}
-.btrs-dock-pill[data-clickable]:hover{color:var(--dsw-alias-label-secondary, #555)}
-.btrs-dock-pill[data-clickable]:focus-visible{outline:2px solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:2px}
-.btrs-dock-pill[data-refreshing="true"] .btrs-dock-value{color:var(--dsw-alias-label-tertiary, #888)}
+/* 余额读数可点击强制刷新：焦点环与加载环 */
+.btrs-inline-balance[data-clickable]{cursor:pointer}
+.btrs-inline-balance[data-clickable]:hover{color:var(--dsw-alias-label-secondary)}
+.btrs-inline-balance[data-clickable]:focus-visible{outline:2px solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:2px}
+.btrs-inline-balance[data-refreshing="true"] .btrs-inline-balance-text{color:var(--dsw-alias-label-tertiary)}
 .btrs-spinner{width:10px;height:10px;flex:none;border-radius:50%;border:1.5px solid var(--dsw-alias-border-l4);border-top-color:var(--dsw-alias-label-secondary);animation:btrs-spin .8s linear infinite}
 @keyframes btrs-spin{to{transform:rotate(1turn)}}
 @media (prefers-reduced-motion:reduce){.btrs-spinner{animation:btrs-fade 1.2s ease-in-out infinite}}
@@ -115,19 +105,20 @@ function injectStyles() {
 // 词典（zh / en；{param} 占位符由 locale 服务填充）
 // ---------------------------------------------------------------------------
 const zh = {
-  'status.loading': '余额读取中…',
-  'status.failed': '余额获取失败',
-  'channel.api': 'API',
-  'channel.account': '账户',
+  'balance.loading': '余额 …',
+  'balance.unavailable': '余额暂不可用',
+  'balance.value': '余额 {amount}',
+  'balance.staleSuffix': '（已过期）',
+  'balance.currentPeriod': '当前：{period}',
   'peak.tag': '峰',
   'valley.tag': '谷',
   'peak.title': '峰时',
   'valley.title': '谷时（空闲时段）',
-  'balance.granted': '含赠金 {amount}',
   'row.tooltip': '高峰：北京时间周一至周五（法定节假日除外）9:00–12:00、14:00–18:00；其余时段（含周末与节假日）为谷时，谷价约为峰价一半。',
   'tooltip.channels': 'API 余额 {api} · 账户余额 {account}',
   'balance.updated': '更新于 {time}',
   'refresh': '点击刷新余额',
+  'refresh.failed': '最近一次刷新失败，当前显示上次读数',
   'turn.duration': '耗时 {duration}',
   'turn.cost': '费用 {cost}',
   'turn.costUnavailable': '费用 —',
@@ -144,27 +135,24 @@ const zh = {
   'turn.creditsUnavailableTip': '本轮 Trae 积分暂不可用',
   'turn.sessionTotal': '本会话 {credits}',
   'turn.sessionTotalTip': '该会话全部轮次的网关结算积分（含标题生成等辅助调用）',
-  'trae.remaining': '积分 {credits}',
-  'trae.tooltip': 'Trae CN 剩余积分 {remaining}，已用 {used}',
-  'trae.sessionUsed': '本会话已用 {credits} 积分（含辅助调用）',
-  'trae.unavailable': 'Trae 积分暂不可用',
   'turn.routeTip': '提供方 / 模型',
   'turn.routeUnknown': '未知提供方 / 未知模型',
 }
 const en = {
-  'status.loading': 'Loading balance…',
-  'status.failed': 'Balance unavailable',
-  'channel.api': 'API',
-  'channel.account': 'Account',
+  'balance.loading': 'Balance …',
+  'balance.unavailable': 'Balance unavailable',
+  'balance.value': 'Balance {amount}',
+  'balance.staleSuffix': ' (stale)',
+  'balance.currentPeriod': 'Now: {period}',
   'peak.tag': 'P',
   'valley.tag': 'V',
   'peak.title': 'Peak hours',
   'valley.title': 'Off-peak hours',
-  'balance.granted': 'incl. grant {amount}',
   'row.tooltip': 'Peak hours are 09:00–12:00 and 14:00–18:00 Beijing time, Monday to Friday except Chinese public holidays; all other hours are off-peak at about half price.',
   'tooltip.channels': 'API {api} · Account {account}',
   'balance.updated': 'Updated {time}',
   'refresh': 'Click to refresh balance',
+  'refresh.failed': 'The last refresh failed; showing the last reading',
   'turn.duration': 'Took {duration}',
   'turn.cost': 'Cost {cost}',
   'turn.costUnavailable': 'Cost —',
@@ -181,10 +169,6 @@ const en = {
   'turn.creditsUnavailableTip': 'Trae credits are unavailable for this turn',
   'turn.sessionTotal': 'Session {credits}',
   'turn.sessionTotalTip': 'Gateway-settled credits for the whole session (including auxiliary calls such as title generation)',
-  'trae.remaining': '{credits} credits',
-  'trae.tooltip': 'Trae CN remaining {remaining}, used {used}',
-  'trae.sessionUsed': 'This session used {credits} credits (auxiliary calls included)',
-  'trae.unavailable': 'Trae credits unavailable',
   'turn.routeTip': 'Provider / model',
   'turn.routeUnknown': 'Unknown provider / unknown model',
 }
@@ -311,6 +295,12 @@ function formatMoney(amount, currency) {
   return symbol + Number(amount).toFixed(2)
 }
 
+/** 与 Trae companion 的余额读数一致：本地化分组，最多两位小数。 */
+function formatBalanceNumber(amount) {
+  const value = Number(amount)
+  return Number.isFinite(value) ? value.toLocaleString(undefined, { maximumFractionDigits: 2 }) : '—'
+}
+
 /** 账号钱包：合并充值与赠金钱包，按主力币种（优先 CNY）合计。 */
 function accountChannel(account) {
   const normal = Array.isArray(account.wallets) ? account.wallets : []
@@ -326,42 +316,6 @@ function accountChannel(account) {
 // ---------------------------------------------------------------------------
 // 组件
 // ---------------------------------------------------------------------------
-
-/** 菜单信息行：每个可用渠道一行「渠道 余额 [峰/谷徽标] 含赠金」。 */
-function channelLine(t, state, label, amount, currency, granted) {
-  const peak = state.peak || null
-  const isPeak = !!(peak && peak.isPeak)
-  return j.jsxs('div', { className: 'btrs-line', children: [
-    j.jsx('span', { className: 'btrs-label', children: label }),
-    j.jsx('span', { className: 'btrs-value', children: formatMoney(amount, currency) }),
-    j.jsx('span', {
-      className: isPeak ? 'btrs-phase btrs-phase-peak' : 'btrs-phase btrs-phase-valley',
-      title: isPeak ? t('peak.title') : t('valley.title'),
-      children: isPeak ? t('peak.tag') : t('valley.tag'),
-    }),
-    granted > 0 ? j.jsx('span', { className: 'btrs-muted', children: t('balance.granted', { amount: formatMoney(granted, currency) }) }) : null,
-  ] })
-}
-
-function BalanceRow(props) {
-  const { t } = props
-  const state = useSyncExternalStore(subscribe, getSnapshot)
-  // 菜单每次打开都会重新挂载本行：挂载时补一次"过期才拉"的刷新。
-  useEffect(() => { void refresh(false) }, [])
-  if (!state) {
-    return j.jsx('div', { className: 'btrs-row', children: j.jsx('span', { className: 'btrs-status', children: t('status.loading') }) })
-  }
-  if (state.ok === false) {
-    return j.jsx('div', { className: 'btrs-row', title: state.error || undefined, children: j.jsx('span', { className: 'btrs-status', children: t('status.failed') }) })
-  }
-  const lines = []
-  const api = state.api && state.api.ok ? state.api : null
-  const account = state.account && state.account.ok ? accountChannel(state.account) : null
-  if (api) lines.push(channelLine(t, state, t('channel.api'), api.totalBalance, api.currency, Number(api.grantedBalance) || 0))
-  if (account) lines.push(channelLine(t, state, t('channel.account'), account.amount, account.currency, account.granted))
-  if (lines.length === 0) return null // 无任何 DeepSeek 渠道：不出行，保持菜单干净
-  return j.jsx('div', { className: 'btrs-row', title: t('row.tooltip'), children: lines })
-}
 
 // 点击刷新的加载环最短停留时间：金额不变时点击反馈也不能一闪而过。
 const MANUAL_SPINNER_MIN_MS = 450
@@ -417,65 +371,77 @@ function useCurrentProviderId(sessionId) {
   return state && state.current && typeof state.current.provider === 'string' ? state.current.provider : null
 }
 
-/** 本会话累计积分（网关 session 口径，含标题生成等辅助调用）。 */
-function useTraeSessionUsage(sessionId, enabled) {
-  const [usage, setUsage] = react.useState(null)
-  react.useEffect(() => {
-    let alive = true
-    if (!enabled || typeof sessionId !== 'string' || sessionId === '') {
-      setUsage(null)
-      return () => { alive = false }
-    }
-    const tick = async () => {
-      try {
-        const response = await fetch(`${TRAE_USAGE_URL}?session=${encodeURIComponent(sessionId)}`, {
-          headers: { Accept: 'application/json' },
-        })
-        const body = await response.json()
-        if (alive && body && body.ok === true) setUsage(body)
-      } catch {
-        // 读不到就保持上一次读数
-      }
-    }
-    tick()
-    const timer = setInterval(tick, 60_000)
-    return () => { alive = false; clearInterval(timer) }
-  }, [sessionId, enabled])
-  return usage
+/**
+ * composer 行内余额：挂在 conversation.input.right，位于模型选择器左侧，
+ * 只为当前会话的 DeepSeek 官方渠道渲染。Trae 渠道由 trae-companion 自己的
+ * 同名槽位条目显示，两者互斥且使用相同的行内读数样式。
+ */
+function BalanceInline(props) {
+  const providerId = useCurrentProviderId(props.sessionId)
+  if (providerId !== 'deepseek-official' && providerId !== 'deepseek-account') return null
+  return j.jsx(BalanceInlineBody, { t: props.t, providerId })
 }
 
-function BalancePill(props) {
-  const { t } = props
+function BalanceInlineBody(props) {
+  const { t, providerId } = props
   const state = useSyncExternalStore(subscribe, getSnapshot)
-  const providerId = useCurrentProviderId(props.sessionId)
-  const traeUsage = useTraeSessionUsage(props.sessionId, providerId === 'trae')
   const [manualPending, setManualPending] = react.useState(0)
   const manualTimers = react.useRef(new Set())
   useEffect(() => () => {
     for (const timer of manualTimers.current) clearTimeout(timer)
     manualTimers.current.clear()
   }, [])
-  if (!state || state.ok === false) return null // 常驻行保持安静：首载/失败不出 pill
-  const api = state.api && state.api.ok ? state.api : null
-  const account = state.account && state.account.ok ? accountChannel(state.account) : null
-  const channel = api
-    ? { amount: api.totalBalance, currency: api.currency }
-    : account
-      ? { amount: account.amount, currency: account.currency }
-      : null
-  if (!channel && providerId !== 'trae') return null
-  const peak = state.peak || null
-  const isPeak = !!(peak && peak.isPeak)
-  let tooltip = t('row.tooltip')
-  const apiTotal = api ? formatMoney(api.totalBalance, api.currency) : null
-  const accountTotal = account ? formatMoney(account.amount, account.currency) : null
-  if (apiTotal && accountTotal) {
-    tooltip = t('tooltip.channels', { api: apiTotal, account: accountTotal }) + '\n' + tooltip
+
+  const api = state && state.api && state.api.ok ? state.api : null
+  const account = state && state.account && state.account.ok ? accountChannel(state.account) : null
+  let channel = null
+  let failed = false
+  let failure = ''
+  if (state !== null) {
+    if (state.ok === false) {
+      failed = true
+      failure = typeof state.error === 'string' ? state.error : ''
+    } else if (providerId === 'deepseek-official') {
+      if (state.api && state.api.ok) {
+        channel = { amount: Number(state.api.totalBalance), currency: state.api.currency || 'CNY' }
+      } else if (state.api && state.api.ok === false) {
+        failed = true
+        failure = typeof state.api.error === 'string' ? state.api.error : ''
+      }
+    } else if (state.account && state.account.ok) {
+      channel = accountChannel(state.account)
+    } else if (state.account && state.account.ok === false) {
+      failed = true
+      failure = typeof state.account.error === 'string' ? state.account.error : ''
+    }
   }
-  if (state.fetchedAt) {
-    tooltip = tooltip + '\n' + t('balance.updated', { time: formatClockTime(state.fetchedAt) })
+  const loading = state === null
+  if (!loading && !failed && channel === null) return null
+
+  const stale = channel !== null && typeof state.refreshError === 'string'
+  const symbol = channel ? (CURRENCY_SYMBOL[channel.currency] || '¥') : '¥'
+  const text = channel
+    ? t('balance.value', { amount: formatBalanceNumber(channel.amount) }) + (stale ? t('balance.staleSuffix') : '')
+    : loading ? t('balance.loading') : t('balance.unavailable')
+
+  let tooltip
+  if (channel) {
+    const period = state.peak && state.peak.isPeak ? t('peak.title') : t('valley.title')
+    tooltip = t('balance.currentPeriod', { period }) + '\n' + t('row.tooltip')
+    const apiTotal = api ? formatMoney(api.totalBalance, api.currency) : null
+    const accountTotal = account ? formatMoney(account.amount, account.currency) : null
+    if (apiTotal && accountTotal) {
+      tooltip = t('tooltip.channels', { api: apiTotal, account: accountTotal }) + '\n' + tooltip
+    }
+    if (state.fetchedAt) {
+      tooltip += '\n' + t('balance.updated', { time: formatClockTime(state.fetchedAt) })
+    }
+    if (stale) tooltip += '\n' + t('refresh.failed')
+  } else {
+    tooltip = failure || (loading ? t('balance.loading') : t('balance.unavailable'))
   }
-  tooltip = (tooltip ? tooltip + '\n' : '') + t('refresh')
+  tooltip += '\n' + t('refresh')
+
   /** 强制刷新 + 最短加载环停留，保证点击反馈可见。 */
   const manualRefresh = () => {
     setManualPending((count) => count + 1)
@@ -494,66 +460,31 @@ function BalancePill(props) {
       })
   }
   const refreshing = manualPending > 0
-  if (providerId === 'trae') {
-    const trae = state.trae && state.trae.ok ? state.trae : null
-    const remaining = trae ? formatCredits(trae.remaining) : '—'
-    let traeTooltip = trae
-      ? t('trae.tooltip', { remaining, used: formatCredits(trae.used) })
-      : t('trae.unavailable')
-    if (traeUsage && typeof traeUsage.credits === 'number') {
-      traeTooltip += '\n' + t('trae.sessionUsed', { credits: formatCredits(traeUsage.credits) })
-    }
-    traeTooltip += '\n' + t('refresh')
-    return j.jsx('span', {
-      className: 'btrs-dock-anchor',
-      title: traeTooltip,
-      role: 'button',
-      tabIndex: 0,
-      'aria-label': t('refresh'),
-      onClick: manualRefresh,
-      onKeyDown: (event) => {
-        if (event.key !== 'Enter' && event.key !== ' ') return
-        event.preventDefault()
-        manualRefresh()
-      },
-      children: j.jsxs('span', {
-        className: 'btrs-dock-pill',
-        'data-clickable': '',
-        'data-refreshing': refreshing ? 'true' : undefined,
-       children: [
-          j.jsx('span', { className: 'btrs-dock-value', children: t('trae.remaining', { credits: remaining }) }),
-          refreshing ? j.jsx('span', { className: 'btrs-spinner', 'aria-hidden': 'true' }) : null,
-        ],
-      }),
-    })
-  }
-  return j.jsx('span', {
-    className: 'btrs-dock-anchor',
+  const ariaLabel = `${text} · ${t('refresh')}${state && state.refreshError ? ' · ' + t('refresh.failed') : ''}`
+  return j.jsxs('span', {
+    className: 'btrs-inline-balance',
     title: tooltip,
     role: 'button',
     tabIndex: 0,
-    'aria-label': t('refresh'),
+    'aria-label': ariaLabel,
+    'aria-busy': refreshing ? 'true' : undefined,
+    'data-btrs-inline-balance': '',
+    'data-btrs-provider': providerId,
+    'data-btrs-balance-state': channel ? (stale ? 'stale' : 'live') : (loading ? 'loading' : 'unavailable'),
+    'data-clickable': '',
+    'data-refreshing': refreshing ? 'true' : undefined,
+    'data-stale': stale ? 'true' : undefined,
     onClick: manualRefresh,
     onKeyDown: (event) => {
       if (event.key !== 'Enter' && event.key !== ' ') return
       event.preventDefault()
       manualRefresh()
     },
-    children: j.jsxs('span', {
-      className: 'btrs-dock-pill',
-      'data-clickable': '',
-      'data-refreshing': refreshing ? 'true' : undefined,
-      children: [
-        j.jsx('span', { className: 'btrs-dock-value', children: formatMoney(channel.amount, channel.currency) }),
-        refreshing
-          ? j.jsx('span', { className: 'btrs-spinner', 'aria-hidden': 'true' })
-          : j.jsx('span', {
-            className: isPeak ? 'btrs-phase btrs-phase-peak' : 'btrs-phase btrs-phase-valley',
-            title: isPeak ? t('peak.title') : t('valley.title'),
-            children: isPeak ? t('peak.tag') : t('valley.tag'),
-          }),
-      ],
-    }),
+    children: [
+      j.jsx('span', { className: 'btrs-inline-balance-icon', 'aria-hidden': 'true', children: symbol }),
+      j.jsx('span', { className: 'btrs-inline-balance-text', children: text }),
+      refreshing ? j.jsx('span', { className: 'btrs-spinner', 'aria-hidden': 'true' }) : null,
+    ],
   })
 }
 
@@ -953,20 +884,14 @@ function apply(ctx) {
       })
     }
 
-    safeInject('conversation.input.model.options', {
-      name: 'conversation.input.model.options',
-      id: 'better-session-balance-row',
-      order: 100,
+    // composer 模型选择器左侧的行内余额；Trae 模型由 trae-companion 的
+    // trae-credit 条目负责，两者条件互斥，不重复显示。
+    safeInject('conversation.input.right', {
+      name: 'conversation.input.right',
+      id: 'better-session-balance-inline',
+      order: 1,
       locale: NS,
-    }, BalanceRow)
-
-    // 常驻读数：官方 StatsPills（activity order 0 / usage order 1）同排追加计费 pill。
-    safeInject('conversation.composer.dock', {
-      name: 'conversation.composer.dock',
-      id: 'better-session-balance-pill',
-      order: 2,
-      locale: NS,
-    }, BalancePill)
+    }, BalanceInline)
 
     // 全局时钟毫秒化 + 轮次分隔线/已完成下划线（CSS 层）。
     ctx.effect(() => installAbsoluteClocks(), 'better-session: absolute clocks')

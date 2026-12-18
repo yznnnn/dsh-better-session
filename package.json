@@ -1,7 +1,7 @@
 {
   "name": "dsh-better-session",
-  "version": "0.3.0",
-  "description": "better-session：模型菜单余额行 + 常驻计费 pill + 轮次耗时费用落款 + 毫秒时间戳与转写视觉清理",
+  "version": "0.4.0",
+  "description": "better-session：模型选择器旁官方余额 + 轮次耗时费用落款 + 毫秒时间戳与转写视觉清理",
   "type": "module",
   "main": "lib/index.js",
   "exports": {
