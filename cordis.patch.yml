@@ -1,0 +1,7 @@
+# dsh-better-session bundle patch
+# 官方 CLI `dsh plugin --profile web add dsh-better-session`（或 link: 本地路径）安装时，
+# 会把本包加入 profile 的 dsh.profile.bundles，再由 profile boot 合并本 insert 行。
+- insert:
+    - id: better-session
+      name: dsh-better-session
+      config: {}
