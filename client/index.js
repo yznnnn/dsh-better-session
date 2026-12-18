@@ -122,8 +122,10 @@ const zh = {
   'turn.duration': '耗时 {duration}',
   'turn.cost': '费用 {cost}',
   'turn.costUnavailable': '费用 —',
-  'turn.costTip': 'DeepSeek 官方价估算：缓存命中 ¥{hit}/M，未命中 ¥{miss}/M，输出 ¥{output}/M（{period}）',
+  'turn.costTip': '按 {date} 核对的 DeepSeek 官方价估算：缓存命中 ¥{hit}/M，未命中 ¥{miss}/M，输出 ¥{output}/M（{period}）',
   'turn.costApprox': '本轮含多次模型请求，按最后一条路由单价估算。',
+  'turn.pricingStale': '⚠ 价目自 {date} 核对后已过期（已 {days} 天未复核），估算可能过时；请核对官方价格。',
+  'holiday.reviewDue': '⚠ {years} 年法定节假日表尚未更新，峰谷判断可能不准确。',
   'turn.usageUnavailable': '本轮用量不完整，无法估算费用',
   'turn.costUnsupported': '当前提供方或模型未配置估算价目，无法估算费用',
   'turn.cacheWriteUnsupported': '本轮含未定价的缓存写入 token，无法估算费用',
@@ -156,8 +158,10 @@ const en = {
   'turn.duration': 'Took {duration}',
   'turn.cost': 'Cost {cost}',
   'turn.costUnavailable': 'Cost —',
-  'turn.costTip': 'Estimated from DeepSeek list prices: cache hit ¥{hit}/M, miss ¥{miss}/M, output ¥{output}/M ({period})',
+  'turn.costTip': 'Estimated from DeepSeek list prices checked {date}: cache hit ¥{hit}/M, miss ¥{miss}/M, output ¥{output}/M ({period})',
   'turn.costApprox': 'This turn used multiple model requests; priced with the last route.',
+  'turn.pricingStale': '⚠ The price table has not been rechecked for {days} days since {date}; estimates may be outdated. Please verify official pricing.',
+  'holiday.reviewDue': '⚠ The public-holiday table has not been updated for {years}; peak/off-peak classification may be inaccurate.',
   'turn.usageUnavailable': 'Turn usage is incomplete; cost cannot be estimated',
   'turn.costUnsupported': 'No estimate price is configured for this provider or model',
   'turn.cacheWriteUnsupported': 'This turn includes unpriced cache-write tokens; cost cannot be estimated',
@@ -437,6 +441,8 @@ function BalanceInlineBody(props) {
       tooltip += '\n' + t('balance.updated', { time: formatClockTime(state.fetchedAt) })
     }
     if (stale) tooltip += '\n' + t('refresh.failed')
+    const holidays = holidayReviewStatus(Number.isFinite(state.serverTime) ? state.serverTime : Date.now())
+    if (holidays.due) tooltip += '\n' + t('holiday.reviewDue', { years: holidays.dueYears.join('/') })
   } else {
     tooltip = failure || (loading ? t('balance.loading') : t('balance.unavailable'))
   }
@@ -830,12 +836,19 @@ function createTurnMeta(t, onTurnEnd, mountAt) {
         : traeCredits.status === 'unavailable' ? t('turn.creditsUnavailableTip') : t('turn.creditsPendingTip')
     } else if (cost !== null) {
       title = t('turn.costTip', {
+        date: cost.pricingCapturedAt,
         hit: cost.table.hit,
         miss: cost.table.miss,
         output: cost.table.output,
         period: periodLabel,
       })
       if (cost.approximate) title += '\n' + t('turn.costApprox')
+      const priceStatus = pricingReviewStatus(Date.now())
+      if (priceStatus.stale) {
+        title += '\n' + t('turn.pricingStale', { date: priceStatus.capturedAt, days: priceStatus.elapsedDays })
+      }
+      const holidays = holidayReviewStatus(Date.now())
+      if (holidays.due) title += '\n' + t('holiday.reviewDue', { years: holidays.dueYears.join('/') })
     } else if (routeInfo === null || pricingFor(routeInfo.route.model) === null) {
       title = t('turn.costUnsupported')
     } else if (typeof usage?.cacheWriteTokens === 'number' && usage.cacheWriteTokens > 0) {

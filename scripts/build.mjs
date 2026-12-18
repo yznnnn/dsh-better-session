@@ -8,13 +8,14 @@
  *   2. STATE_URL 与 lib/meta.js 的 AGENT_STATE_ROUTE 一致（两半单一事实源）；
  *   3. 外壳 banner / footer 形态正确；
  *   4. 源码导出 apply；
- *   5. lib/turncost.js 与 lib/meta.js 被内联进外壳，且客户端源码不重复定义
+ *   5. lib/pricing-data.js、lib/meta.js 与 lib/turncost.js 被内联进外壳，且客户端源码不重复定义
  *      内联符号；内联后用 node 直接跑一组峰谷/计费 sanity 断言。
  */
 import { readFileSync, writeFileSync, mkdirSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { isPeakTime, computeTurnCost } from '../lib/turncost.js'
+import { isPeakTime, computeTurnCost, PRICING, pricingReviewStatus } from '../lib/turncost.js'
+import { PRICING_DATA } from '../lib/pricing-data.js'
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..')
 const PLUGIN_ID = 'dsh-better-session'
@@ -22,7 +23,8 @@ const PLUGIN_ID = 'dsh-better-session'
 const ALLOWED_REQUIRES = ['react', 'react/jsx-runtime']
 // 内联进 client bundle 的共享纯函数层（剥 export / import；顺序：常量在前）
 const INLINED_NAMES = [
-  'HOLIDAYS', 'isPeakTime', 'PRICING', 'OFFICIAL_PROVIDERS', 'pricingFor', 'routeIsOfficial',
+  'PRICING_DATA', 'HOLIDAY_RULES_META', 'holidayReviewStatus', 'HOLIDAYS', 'isPeakTime',
+  'PRICING', 'pricingReviewStatus', 'OFFICIAL_PROVIDERS', 'pricingFor', 'routeIsOfficial',
   'chooseRoute', 'displayRoute', 'computeTurnCost', 'turnPeak', 'pad', 'pad3', 'formatDuration',
   'formatCost', 'formatCredits', 'formatAbsoluteClock', 'formatClockTime',
   'shouldRefreshOnTurnEnd', 'findTurnForMessage', 'findTurnTail', 'BJ_OFFSET_MS',
@@ -63,15 +65,15 @@ if (!clientCatalogUrl || !metaCatalogUrl || clientCatalogUrl !== metaCatalogUrl)
 // 3. 源码导出
 if (!/exports\.apply = apply/.test(src)) throw new Error('client 源码未导出 apply')
 
-// 4. 内联共享纯函数层：meta.js（常量）+ turncost.js（峰谷/计费/格式化/快照查找）
+// 4. 内联共享纯函数层：pricing-data.js（价目数据）+ meta.js（峰谷规则）+ turncost.js（计费/格式化/快照）
 const inline = (file) => readFileSync(join(root, file), 'utf8')
   .replace(/^import [^\n]*$/gm, '')
   .replace(/^export const /gm, 'const ')
   .replace(/^export function /gm, 'function ')
-const prelude = inline('lib/meta.js') + '\n' + inline('lib/turncost.js')
+const prelude = inline('lib/pricing-data.js') + '\n' + inline('lib/meta.js') + '\n' + inline('lib/turncost.js')
 for (const name of INLINED_NAMES) {
   if (!new RegExp(`(?:const|function)\\s+${name}\\b`).test(prelude)) {
-    throw new Error(`内联层缺少符号 ${name}（lib/meta.js 或 lib/turncost.js 被重命名？）`)
+    throw new Error(`内联层缺少符号 ${name}（lib/pricing-data.js、lib/meta.js 或 lib/turncost.js 被重命名？）`)
   }
   if (new RegExp(`(?:const|let|function)\\s+${name}\\b`).test(src)) {
     throw new Error(`client 源码重复定义内联符号 ${name}（会与内联层撞名抛错）`)
@@ -80,6 +82,7 @@ for (const name of INLINED_NAMES) {
 
 // 5. 内联层 node 侧 sanity：峰谷/计费关键口径必须在构建期就正确
 const at = (iso) => Date.parse(iso)
+const capturedAtMs = at(PRICING_DATA.capturedAt + 'T12:00:00+08:00')
 const sanity = [
   ['工作日上午为峰', isPeakTime(at('2026-06-01T10:00:00+08:00')) === true], // 周一
   ['午休为谷', isPeakTime(at('2026-06-01T12:30:00+08:00')) === false],
@@ -102,6 +105,8 @@ const sanity = [
     { uncachedInputTokens: 1, outputTokens: 1 },
     { provider: 'trae', model: 'deepseek-flash' }, true,
   ) === null],
+  ['价目别名共用同一模型族对象', PRICING['deepseek-v4.1-flash'] === PRICING['deepseek-flash']],
+  ['价目核对日期可解析且当天未过期', pricingReviewStatus(capturedAtMs).stale === false && pricingReviewStatus(capturedAtMs).elapsedDays === 0],
 ]
 for (const [name, ok] of sanity) {
   if (!ok) throw new Error(`内联层 sanity 失败: ${name}`)
@@ -122,4 +127,4 @@ if (/require\(\s*['"]@deepseek-ai\/[^'"]+['"]\s*\)/.test(src)) {
 
 mkdirSync(join(root, 'lib'), { recursive: true })
 writeFileSync(join(root, 'lib/client.js'), out)
-console.log(`[better-session] lib/client.js written: ${out.length} bytes (inlined meta+turncost), requires=${requires.join(', ')}, state=${clientUrl}`)
+console.log(`[better-session] lib/client.js written: ${out.length} bytes (inlined pricing-data+meta+turncost), requires=${requires.join(', ')}, state=${clientUrl}`)

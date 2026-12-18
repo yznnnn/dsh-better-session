@@ -1,6 +1,6 @@
 {
   "name": "dsh-better-session",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "description": "better-session：模型选择器旁官方余额 + 轮次耗时费用落款 + 毫秒时间戳与转写视觉清理",
   "type": "module",
   "main": "lib/index.js",
@@ -29,6 +29,7 @@
     "client",
     "scripts",
     "test",
+    "docs",
     "cordis.patch.yml",
     "README.md",
     "LICENSE"
@@ -36,7 +37,8 @@
   "scripts": {
     "build": "node scripts/build.mjs",
     "test": "node test/turncost.test.mjs && node test/host.test.mjs",
-    "check": "npm run build && npm test"
+    "check": "npm run build && npm test",
+    "maintenance": "node scripts/check-maintenance.mjs"
   },
   "license": "MIT"
 }

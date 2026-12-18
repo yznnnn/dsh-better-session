@@ -1,7 +1,7 @@
 /**
  * dsh-better-session —— lib/turncost.js 纯函数层测试
  *
- * 运行：node --test test/turncost.test.mjs
+ * 运行：node test/turncost.test.mjs（或 npm test）
  * 覆盖：峰谷判定（含节假日/调休周末）、与 Host 半 isPeakTime 的逐点对照、
  * 官方价目三桶计费、路由选择、格式化、轮末刷新判定、快照查找。
  */
@@ -12,8 +12,10 @@ import {
   isPeakTime, PRICING, OFFICIAL_PROVIDERS, pricingFor, routeIsOfficial,
   chooseRoute, displayRoute, computeTurnCost, turnPeak,
   formatDuration, formatCost, formatCredits, formatAbsoluteClock, formatClockTime,
-  shouldRefreshOnTurnEnd, findTurnForMessage, findTurnTail, HOLIDAYS,
+  shouldRefreshOnTurnEnd, findTurnForMessage, findTurnTail, HOLIDAYS, pricingReviewStatus,
 } from '../lib/turncost.js'
+import { PRICING_DATA } from '../lib/pricing-data.js'
+import { HOLIDAY_YEARS, holidayReviewStatus } from '../lib/meta.js'
 import { isPeakTime as hostIsPeakTime } from '../lib/index.js'
 
 const at = (iso) => Date.parse(iso)
@@ -46,6 +48,36 @@ test('节假日表覆盖 2026/2027 且展开为北京日历日', () => {
   assert.ok(HOLIDAYS.has('2026-01-01'))
   assert.ok(HOLIDAYS.has('2027-10-07'))
   assert.ok(!HOLIDAYS.has('2025-10-01')) // 旧年份不在表内
+})
+
+test('节假日表维护状态：11 月起要求覆盖次年，缺失当前年全年提醒', () => {
+  const ready = holidayReviewStatus(at('2026-12-18T10:00:00+08:00'))
+  assert.equal(ready.due, false)
+  assert.deepEqual(ready.requiredYears, [2026, 2027])
+  assert.deepEqual(ready.missingYears, [])
+  assert.deepEqual(ready.coveredYears, HOLIDAY_YEARS)
+
+  // 10 月底尚未到更新窗口：次年表未发布不报 overdue。
+  const beforeWindow = holidayReviewStatus(at('2027-10-31T23:59:59+08:00'))
+  assert.equal(beforeWindow.month, 10)
+  assert.deepEqual(beforeWindow.missingYears, [2028])
+  assert.equal(beforeWindow.due, false)
+
+  // 11 月 1 日（北京时间）起缺少次年表，应提醒维护。
+  const dueForNextYear = holidayReviewStatus(at('2027-11-01T00:00:00+08:00'))
+  assert.equal(dueForNextYear.currentYear, 2027)
+  assert.equal(dueForNextYear.month, 11)
+  assert.equal(dueForNextYear.due, true)
+  assert.deepEqual(dueForNextYear.dueYears, [2028])
+
+  // 进入缺失年份后，当前年份缺失属于到期项。
+  const dueForCurrentYear = holidayReviewStatus(at('2028-03-01T10:00:00+08:00'))
+  assert.deepEqual(dueForCurrentYear.requiredYears, [2028, 2029])
+  assert.deepEqual(dueForCurrentYear.missingYears, [2028, 2029])
+  assert.deepEqual(dueForCurrentYear.dueYears, [2028])
+  assert.equal(dueForCurrentYear.due, true)
+
+  assert.equal(holidayReviewStatus(Number.NaN).due, false)
 })
 
 test('非有限输入返回谷', () => {
@@ -84,6 +116,37 @@ test('价目表覆盖 flash 与 pro 两族', () => {
   assert.equal(pricingFor('unknown-model'), null)
 })
 
+test('价目数据独立维护：来源、核对日期与复核期有效，别名共享模型族对象', () => {
+  assert.equal(PRICING_DATA.schemaVersion, 1)
+  assert.equal(PRICING_DATA.currency, 'CNY')
+  assert.match(PRICING_DATA.source, /^https:\/\/api-docs\.deepseek\.com\//)
+  assert.match(PRICING_DATA.capturedAt, /^\d{4}-\d{2}-\d{2}$/)
+  assert.ok(Number.isInteger(PRICING_DATA.reviewAfterDays) && PRICING_DATA.reviewAfterDays > 0)
+  assert.deepEqual(Object.keys(PRICING_DATA.families).sort(), ['deepseek-flash', 'deepseek-v4-pro'])
+  for (const [alias, family] of Object.entries(PRICING_DATA.aliases)) {
+    assert.equal(PRICING[alias], PRICING[family], `${alias} should reuse ${family}`)
+  }
+  assert.equal(PRICING['deepseek-v4-flash'], PRICING['deepseek-flash'])
+  assert.equal(PRICING['deepseek-v4-flash-vision-exp'], PRICING['deepseek-flash'])
+})
+
+test('价目复核状态按北京时间核对日计算，到期边界与无效时间正确', () => {
+  const day = 86_400_000
+  const captured = at(PRICING_DATA.capturedAt + 'T00:00:00+08:00')
+  const fresh = pricingReviewStatus(captured + (PRICING_DATA.reviewAfterDays - 1) * day)
+  assert.equal(fresh.stale, false)
+  assert.equal(fresh.elapsedDays, PRICING_DATA.reviewAfterDays - 1)
+  const due = pricingReviewStatus(captured + PRICING_DATA.reviewAfterDays * day)
+  assert.equal(due.stale, true)
+  assert.equal(due.elapsedDays, PRICING_DATA.reviewAfterDays)
+  assert.equal(due.staleAt, captured + PRICING_DATA.reviewAfterDays * day)
+  assert.equal(due.capturedAt, PRICING_DATA.capturedAt)
+  assert.equal(due.source, PRICING_DATA.source)
+  const unknown = pricingReviewStatus(Number.NaN)
+  assert.equal(unknown.stale, false)
+  assert.equal(unknown.elapsedDays, null)
+})
+
 test('官方 provider 集合与路由判定', () => {
   assert.deepEqual([...OFFICIAL_PROVIDERS].sort(), ['deepseek-account', 'deepseek-official'])
   assert.equal(routeIsOfficial({ provider: 'deepseek-official', model: 'deepseek-flash' }), true)
@@ -100,6 +163,7 @@ test('flash 峰/谷三桶计价（三桶合计示例）', () => {
   }
   const peak = computeTurnCost(usage, { provider: 'deepseek-official', model: 'deepseek-flash' }, true)
   assert.ok(Math.abs(peak.amount - 3.04) < 1e-9) // 0.04 + 1 + 2
+  assert.equal(peak.pricingCapturedAt, PRICING_DATA.capturedAt)
   const valley = computeTurnCost(usage, { provider: 'deepseek-official', model: 'deepseek-flash' }, false)
   assert.ok(Math.abs(valley.amount - 1.52) < 1e-9)
 })
