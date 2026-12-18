@@ -1,7 +1,7 @@
 {
   "name": "dsh-better-session",
-  "version": "0.2.0",
-  "description": "better-session：模型菜单余额行 + 常驻计费 pill + 轮次耗时费用落款 + 毫秒时间戳与转写视觉清理（自 MyDsh 版移植）",
+  "version": "0.3.0",
+  "description": "better-session：模型菜单余额行 + 常驻计费 pill + 轮次耗时费用落款 + 毫秒时间戳与转写视觉清理",
   "type": "module",
   "main": "lib/index.js",
   "exports": {
@@ -10,19 +10,16 @@
     "./package.json": "./package.json"
   },
   "engines": {
-    "dsh": ">=0.2.2-rc.3 <0.3.0",
+    "dsh": "^0.3.0-rc.3",
     "node": ">=20"
   },
   "dsh": {
-    "manifestVersion": 1,
     "bundle": {
       "patch": "./cordis.patch.yml"
     },
     "client": {
       "platform": "web",
       "inject": [
-        "@deepseek-ai/dsh-client-locale",
-        "@deepseek-ai/dsh-client-ui-primitives",
         "@deepseek-ai/dsh-client-ui-model-selection"
       ]
     }
@@ -31,12 +28,15 @@
     "lib",
     "client",
     "scripts",
+    "test",
     "cordis.patch.yml",
     "README.md",
     "LICENSE"
   ],
   "scripts": {
-    "build": "node scripts/build.mjs"
+    "build": "node scripts/build.mjs",
+    "test": "node test/turncost.test.mjs && node test/host.test.mjs",
+    "check": "npm run build && npm test"
   },
   "license": "MIT"
 }

@@ -18,7 +18,8 @@ import { isPeakTime, computeTurnCost } from '../lib/turncost.js'
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..')
 const PLUGIN_ID = 'dsh-better-session'
-const ALLOWED_REQUIRES = ['react', 'react/jsx-runtime', '@deepseek-ai/dsh-client-ui-primitives']
+// 仅使用浏览器壳的冻结模块表（React）；不依赖 DSH 内部的 UI 包。
+const ALLOWED_REQUIRES = ['react', 'react/jsx-runtime']
 // 内联进 client bundle 的共享纯函数层（剥 export / import；顺序：常量在前）
 const INLINED_NAMES = [
   'HOLIDAYS', 'isPeakTime', 'PRICING', 'OFFICIAL_PROVIDERS', 'pricingFor', 'routeIsOfficial',
@@ -86,13 +87,17 @@ const sanity = [
   ['周末为谷', isPeakTime(at('2026-06-06T10:00:00+08:00')) === false], // 周六
   ['春节工作日为谷', isPeakTime(at('2026-02-16T10:00:00+08:00')) === false],
   ['flash 峰时三桶计价', Math.abs(computeTurnCost(
-    { cacheReadTokens: 1_000_000, uncachedInputTokens: 500_000, outputTokens: 250_000 },
+    { cacheReadTokens: 1_000_000, uncachedInputTokens: 500_000, outputTokens: 250_000, totalTokens: 1_750_000 },
     { provider: 'deepseek-official', model: 'deepseek-flash' }, true,
   ).amount - 3.04) < 1e-9],
   ['flash 谷时半价', Math.abs(computeTurnCost(
-    { cacheReadTokens: 1_000_000, uncachedInputTokens: 500_000, outputTokens: 250_000 },
+    { cacheReadTokens: 1_000_000, uncachedInputTokens: 500_000, outputTokens: 250_000, totalTokens: 1_750_000 },
     { provider: 'deepseek-official', model: 'deepseek-flash' }, false,
   ).amount - 1.52) < 1e-9],
+  ['不完整用量不计费', computeTurnCost(
+    { uncachedInputTokens: 1, outputTokens: 1, totalTokens: 2 },
+    { provider: 'deepseek-official', model: 'deepseek-flash' }, true,
+  ) === null],
   ['非官方路由不计费', computeTurnCost(
     { uncachedInputTokens: 1, outputTokens: 1 },
     { provider: 'trae', model: 'deepseek-flash' }, true,
@@ -111,8 +116,8 @@ const out = banner + '\n' + intro + '\n' + prelude + '\n' + src + '\n' + footer 
 // 7. 产物自检
 if (!out.startsWith(`window.__ModuleLoader__.load({id:"${PLUGIN_ID}"`)) throw new Error('banner 形态错误')
 if (!out.trimEnd().endsWith('}});')) throw new Error('footer 形态错误')
-if (/require\(\s*['"]@deepseek-ai\/(?!dsh-client-ui-primitives)[^'"]+['"]\s*\)/.test(src)) {
-  throw new Error('存在越界 @deepseek-ai/* 值导入')
+if (/require\(\s*['"]@deepseek-ai\/[^'"]+['"]\s*\)/.test(src)) {
+  throw new Error('存在越界 @deepseek-ai/* 值导入：客户端只允许使用冻结模块表')
 }
 
 mkdirSync(join(root, 'lib'), { recursive: true })

@@ -91,20 +91,37 @@ test('官方 provider 集合与路由判定', () => {
   assert.equal(routeIsOfficial(null), false)
 })
 
-test('flash 峰/谷三桶计价（自 MyDsh 版 README 示例口径）', () => {
-  const usage = { cacheReadTokens: 1_000_000, uncachedInputTokens: 500_000, outputTokens: 250_000 }
+test('flash 峰/谷三桶计价（三桶合计示例）', () => {
+  const usage = {
+    cacheReadTokens: 1_000_000,
+    uncachedInputTokens: 500_000,
+    outputTokens: 250_000,
+    totalTokens: 1_750_000,
+  }
   const peak = computeTurnCost(usage, { provider: 'deepseek-official', model: 'deepseek-flash' }, true)
   assert.ok(Math.abs(peak.amount - 3.04) < 1e-9) // 0.04 + 1 + 2
   const valley = computeTurnCost(usage, { provider: 'deepseek-official', model: 'deepseek-flash' }, false)
   assert.ok(Math.abs(valley.amount - 1.52) < 1e-9)
 })
 
-test('缺缓存命中桶按 0 计，负数钳为 0', () => {
-  const cost = computeTurnCost(
-    { uncachedInputTokens: -5, outputTokens: 1_000_000 },
-    { provider: 'deepseek-official', model: 'deepseek-v4-pro' }, true,
-  )
-  assert.ok(Math.abs(cost.amount - 27) < 1e-9)
+test('用量缺桶、不自洽、负数或含未定价缓存写入时不估算', () => {
+  const route = { provider: 'deepseek-official', model: 'deepseek-v4-pro' }
+  const complete = {
+    cacheReadTokens: 0,
+    uncachedInputTokens: 0,
+    outputTokens: 1_000_000,
+    totalTokens: 1_000_000,
+  }
+  assert.ok(Math.abs(computeTurnCost(complete, route, true).amount - 27) < 1e-9)
+  // 当前 DSH 的 cacheReadTokens 仅在每次尝试都上报时出现；缺失不能当 0。
+  const { cacheReadTokens: _missing, ...noCacheRead } = complete
+  assert.equal(computeTurnCost(noCacheRead, route, true), null)
+  assert.equal(computeTurnCost({ ...complete, uncachedInputTokens: -5 }, route, true), null)
+  assert.equal(computeTurnCost({ ...complete, totalTokens: 1_000_001 }, route, true), null)
+  assert.equal(computeTurnCost({ ...complete, totalTokens: undefined }, route, true), null)
+  assert.equal(computeTurnCost({ ...complete, cacheWriteTokens: 100 }, route, true), null)
+  assert.equal(computeTurnCost({ ...complete, cacheWriteTokens: 0 }, route, true).amount, 27)
+  assert.equal(computeTurnCost({ ...complete, cacheReadTokens: 0.5 }, route, true), null)
 })
 
 test('非官方路由 / 未知模型不计费', () => {
@@ -211,24 +228,24 @@ test('shouldRefreshOnTurnEnd：只对挂载之后、时间窗内的轮次刷新'
 })
 
 // ---------------------------------------------------------------------------
-// 快照查找（fixture 对齐 contract：assistant-step / turn-tail / locations.getTurn）
+// 快照查找（fixture 对齐 DSH 0.3 ChatSnapshot：nodes 是 ChatNodeStore，不是 Map）
 // ---------------------------------------------------------------------------
 
 function fixtureSnapshot() {
-  // 对齐 contract：assistant-step 的 location.turn 是 TurnLocation 对象
+  // assistant-step 的 location.turn 是 TurnLocation 对象
   // （{ turn: number, start: SessionEvent, end: SessionEvent, ... }）
   const turnLocation = {
-    kind: 'turn', turn: 3, status: 'closed', steps: [], data: {},
+    turn: 3, status: 'closed', steps: [], data: {},
     start: { type: 'turn/start', seq: 30, time: 500, data: { turn: 3 } },
     end: { type: 'turn/end', seq: 41, time: 1000, data: { turn: 3 } },
   }
   const tail = {
     key: 'k-tail', kind: 'turn-tail', id: 't1', target: 'chat',
-    location: turnLocation,
+    location: { kind: 'turn', turn: turnLocation },
     data: {
       turn: 3, seq: 42, time: 1_000,
       closing: { time: 990, finalNode: { messageId: 'msg-1', seq: 40, providerMetadata: { provider: 'deepseek-official', model: 'deepseek-flash' } } },
-      tokenUsage: { uncachedInputTokens: 1_000_000, outputTokens: 250_000, totalTokens: 1_250_000, cacheReadTokens: 1_000_000, routes: [{ provider: 'deepseek-official', model: 'deepseek-flash' }] },
+      tokenUsage: { uncachedInputTokens: 1_000_000, outputTokens: 250_000, totalTokens: 2_250_000, cacheReadTokens: 1_000_000, routes: [{ provider: 'deepseek-official', model: 'deepseek-flash' }] },
     },
   }
   const step = {
@@ -238,7 +255,11 @@ function fixtureSnapshot() {
   }
   const nodes = new Map([['k-tail', tail], ['k-step', step]])
   return {
-    nodes,
+    // 当前 ChatNodeStore 的 values() 返回可迭代数组、get() 按键取值。
+    nodes: {
+      values: () => [...nodes.values()],
+      get: (key) => nodes.get(key),
+    },
     locations: { getTurn: (turn) => (turn === 3 ? ['k-step', 'k-tail'] : []) },
   }
 }
